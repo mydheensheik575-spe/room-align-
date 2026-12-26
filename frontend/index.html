@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RoomAlign AI — Spatial Layout Optimization</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1120'/%3E%3Crect x='6' y='6' width='20' height='20' rx='2' fill='none' stroke='%2338bdf8' stroke-width='2.5'/%3E%3Crect x='10' y='10' width='8' height='6' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/style.css" />
+  <!-- Plotly.js for interactive 2D floor plans -->
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
+  <!-- Import map for lightweight Three.js 3D geometric viewer -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-name">RoomAlign <span>AI</span></div>
+        <div class="brand-sub">Spatial Layout Optimizer</div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-label">Workflow Steps</div>
+        <nav class="step-nav" id="stepNav">
+          <button class="nav-btn active" data-step="1"><span class="nav-num">1</span> Room Input</button>
+          <button class="nav-btn" data-step="2"><span class="nav-num">2</span> Furniture</button>
+          <button class="nav-btn" data-step="3"><span class="nav-num">3</span> Calibration</button>
+          <button class="nav-btn" data-step="4"><span class="nav-num">4</span> Optimize Layout</button>
+          <button class="nav-btn" data-step="5"><span class="nav-num">5</span> View Results</button>
+          <button class="nav-btn" data-step="6"><span class="nav-num">6</span> What-If Analysis</button>
+        </nav>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-label">Optimization Settings</div>
+        <label class="field-label" for="optMode">Mode</label>
+        <select id="optMode" class="input">
+          <option value="normal">Balanced Optimal</option>
+          <option value="accessibility">Accessibility (Wide Path)</option>
+          <option value="open_floor">Open Floor</option>
+        </select>
+
+        <label class="field-label" for="sliderWalk">Min Walkway: <strong id="valWalk">70</strong> cm</label>
+        <input id="sliderWalk" type="range" min="50" max="120" value="70" class="slider" />
+
+        <label class="field-label" for="sliderDoor">Door Clearance: <strong id="valDoor">90</strong> cm</label>
+        <input id="sliderDoor" type="range" min="70" max="130" value="90" class="slider" />
+
+        <label class="field-label" for="sliderGap">Furniture Gap: <strong id="valGap">12</strong> cm</label>
+        <input id="sliderGap" type="range" min="5" max="30" value="12" class="slider" />
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-label">Quick Scenarios</div>
+        <div class="btn-row">
+          <button id="btnScenarioLiving" class="btn btn-secondary btn-sm">Living Room</button>
+          <button id="btnScenarioBedroom" class="btn btn-secondary btn-sm">Bedroom</button>
+        </div>
+      </div>
+
+      <div class="sidebar-section">
+        <a id="sidebarDownloadCard" class="btn btn-secondary btn-block"
+          href="http://localhost:8000/api/calibration/card-download" download="roomalign_calibration_card.png">
+          Download Calibration Card
+        </a>
+        <div class="backend-status" id="backendStatus">
+          <span class="dot dot-warn"></span> Checking API...
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 class="topbar-title" id="topbarTitle">Step 1 — Room Input</h1>
+          <p class="topbar-sub" id="topbarSub">Upload a room photo or video, pick the best frame, and verify dimensions.
+          </p>
+        </div>
+        <div class="topbar-badges">
+          <span class="pill pill-info" id="headerScaleBadge">Scale: Not calibrated</span>
+        </div>
+      </header>
+
+      <!-- Progress strip -->
+      <div class="progress-strip" id="progressStrip"></div>
+
+      <!-- Non-blocking missing-input guidance banner -->
+      <div id="stepGuidanceBox" class="guidance-box hidden"></div>
+
+      <!-- Alert / Toast container -->
+      <div id="toastArea" class="toast-area"></div>
+
+      <!-- STEP 1: ROOM INPUT -->
+      <section class="step-panel active" id="step-1">
+        <div class="grid-2">
+          <div class="card">
+            <h2 class="card-title">Room Media</h2>
+            <div class="segmented" id="roomSourceToggle">
+              <button class="seg-btn active" data-source="sample">Sample Room</button>
+              <button class="seg-btn" data-source="photo">Upload Photo</button>
+              <button class="seg-btn" data-source="video">Upload Video</button>
+            </div>
+
+            <div id="roomSourceSample" class="source-pane">
+              <label class="field-label" for="sampleRoomSelect">Sample room</label>
+              <select id="sampleRoomSelect" class="input"></select>
+            </div>
+
+            <div id="roomSourcePhoto" class="source-pane hidden">
+              <label class="field-label" for="roomPhotoInput">Upload room photograph (JPG/PNG)</label>
+              <input id="roomPhotoInput" type="file" accept="image/jpeg,image/png,image/webp" class="file-input" />
+            </div>
+
+            <div id="roomSourceVideo" class="source-pane hidden">
+              <label class="field-label" for="roomVideoInput">Upload room video (MP4/MOV/AVI)</label>
+              <input id="roomVideoInput" type="file" accept="video/*" class="file-input" />
+              <div class="grid-2-tight">
+                <div>
+                  <label class="field-label" for="vidSampleRate">Sample every N frames</label>
+                  <input id="vidSampleRate" type="number" min="1" max="120" value="10" class="input" />
+                </div>
+                <div>
+                  <label class="field-label" for="vidBlurThresh">Sharpness threshold</label>
+                  <input id="vidBlurThresh" type="number" min="10" max="300" value="60" class="input" />
+                </div>
+              </div>
+              <button id="btnExtractFrames" class="btn btn-secondary btn-block">Extract Video Frames</button>
+              <div id="videoStatus" class="inline-msg hidden"></div>
+              <div id="videoFramesGrid" class="frames-grid"></div>
+            </div>
+
+            <button id="btnAnalyzeRoom" class="btn btn-primary btn-block mt-12">Analyze Room Image</button>
+
+            <hr class="divider" />
+            <h3 class="card-subtitle">Manual Room Dimensions & Openings</h3>
+            <p class="muted-text">Default values are placeholders until you enter your actual measurements.</p>
+            <div class="grid-3-tight">
+              <div>
+                <label class="field-label" for="roomWidth">Width (cm)</label>
+                <input id="roomWidth" type="number" min="150" max="1500" step="10" class="input" />
+              </div>
+              <div>
+                <label class="field-label" for="roomLength">Length (cm)</label>
+                <input id="roomLength" type="number" min="150" max="2000" step="10" class="input" />
+              </div>
+              <div>
+                <label class="field-label" for="roomHeight">Ceiling (cm)</label>
+                <input id="roomHeight" type="number" min="180" max="600" step="10" class="input" />
+              </div>
+            </div>
+            <div class="grid-3-tight">
+              <div>
+                <label class="field-label" for="doorWall">Door Wall</label>
+                <select id="doorWall" class="input">
+                  <option value="south">South (Bottom)</option>
+                  <option value="north">North (Top)</option>
+                  <option value="west">West (Left)</option>
+                  <option value="east">East (Right)</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="doorPos">Door Offset (cm)</label>
+                <input id="doorPos" type="number" min="0" max="1200" step="1" class="input" />
+              </div>
+              <div>
+                <label class="field-label" for="doorWidth">Door Width (cm)</label>
+                <input id="doorWidth" type="number" min="50" max="200" step="5" class="input" />
+              </div>
+            </div>
+            <div class="grid-3-tight">
+              <div>
+                <label class="field-label" for="winWall">Window Wall</label>
+                <select id="winWall" class="input">
+                  <option value="north">North (Top)</option>
+                  <option value="south">South (Bottom)</option>
+                  <option value="west">West (Left)</option>
+                  <option value="east">East (Right)</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="winPos">Window Offset (cm)</label>
+                <input id="winPos" type="number" min="0" max="1200" step="1" class="input" />
+              </div>
+              <div>
+                <label class="field-label" for="winWidth">Window Width (cm)</label>
+                <input id="winWidth" type="number" min="40" max="400" step="10" class="input" />
+              </div>
+            </div>
+            <button id="btnSaveRoom" class="btn btn-secondary btn-block mt-8">Save Room Dimensions</button>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Original & Analyzed Room Preview</h2>
+            <div class="grid-2-tight" id="roomPreviewPair">
+              <div>
+                <div class="muted-text" style="margin-bottom:4px;">Original image</div>
+                <div class="preview-box" style="min-height:170px;">
+                  <img id="roomOriginalImg" alt="Original room" class="preview-img hidden" />
+                  <div id="roomOriginalEmpty" class="preview-empty">No image selected.</div>
+                </div>
+              </div>
+              <div>
+                <div class="muted-text" style="margin-bottom:4px;">Annotated analysis</div>
+                <div class="preview-box" style="min-height:170px;">
+                  <img id="roomPreviewImg" alt="Room analysis overlay" class="preview-img hidden" />
+                  <div id="roomPreviewEmpty" class="preview-empty">Click "Analyze Room Image" to run CV.</div>
+                </div>
+              </div>
+            </div>
+            <div id="roomSourceBadges" class="badges-grid"></div>
+            <div id="roomAnalysisDetails" class="details-list"></div>
+            <div id="roomAnalysisReport" class="mt-12 hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 2: FURNITURE -->
+      <section class="step-panel" id="step-2">
+        <div class="grid-2">
+          <div class="card">
+            <h2 class="card-title">Add Furniture</h2>
+            <div class="segmented" id="furnModeToggle">
+              <button class="seg-btn active" data-fmode="preset">Preset</button>
+              <button class="seg-btn" data-fmode="upload">Image Upload</button>
+              <button class="seg-btn" data-fmode="custom">Custom</button>
+            </div>
+
+            <div id="furnPanePreset" class="source-pane">
+              <label class="field-label" for="furnPresetSelect">Choose preset item</label>
+              <select id="furnPresetSelect" class="input"></select>
+              <p id="furnPresetMeta" class="muted-text mt-8"></p>
+              <button id="btnAddPreset" class="btn btn-primary btn-block mt-8">Add Preset</button>
+            </div>
+
+            <div id="furnPaneUpload" class="source-pane hidden">
+              <label class="field-label" for="furnSampleSelect">Sample furniture photo</label>
+              <select id="furnSampleSelect" class="input"></select>
+              <label class="field-label" for="furnPhotoInput">Or upload your photo (JPG/PNG)</label>
+              <input id="furnPhotoInput" type="file" accept="image/jpeg,image/png,image/webp" class="file-input" />
+              <label class="field-label" for="furnCategorySelect">Furniture category</label>
+              <select id="furnCategorySelect" class="input">
+                <option value="">Auto-detect (from aspect ratio)</option>
+              </select>
+              <label class="field-label" for="furnOptLabel">Custom label (optional, overrides category)</label>
+              <input id="furnOptLabel" type="text" placeholder="e.g. L-Shaped Sofa" class="input" />
+              <button id="btnEstimateFurn" class="btn btn-primary btn-block mt-8">Estimate & Add Furniture</button>
+              <div id="furnEstResult" class="mt-12 hidden">
+                <img id="furnMaskImg" alt="Segmentation mask" class="preview-img" />
+                <div id="furnEstMsg" class="inline-msg mt-8"></div>
+              </div>
+            </div>
+
+            <div id="furnPaneCustom" class="source-pane hidden">
+              <label class="field-label" for="custFurnName">Item name</label>
+              <input id="custFurnName" type="text" value="Study Table" class="input" />
+              <div class="grid-3-tight">
+                <div>
+                  <label class="field-label" for="custFurnW">Width (cm)</label>
+                  <input id="custFurnW" type="number" min="10" max="400" value="120" class="input" />
+                </div>
+                <div>
+                  <label class="field-label" for="custFurnD">Depth (cm)</label>
+                  <input id="custFurnD" type="number" min="10" max="400" value="60" class="input" />
+                </div>
+                <div>
+                  <label class="field-label" for="custFurnH">Height (cm)</label>
+                  <input id="custFurnH" type="number" min="10" max="300" value="75" class="input" />
+                </div>
+              </div>
+              <label class="checkbox-row">
+                <input id="custFurnWall" type="checkbox" checked /> Prefer placing near a wall
+              </label>
+              <button id="btnAddCustomFurn" class="btn btn-primary btn-block mt-8">Add Custom Item</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head-row">
+              <h2 class="card-title">Added Furniture (<span id="furnCount">0</span>)</h2>
+            </div>
+            <div id="furnitureList" class="furn-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 3: CALIBRATION -->
+      <section class="step-panel" id="step-3">
+        <div class="grid-2">
+          <div class="card">
+            <h2 class="card-title">Scale Calibration</h2>
+            <div class="segmented" id="calibModeToggle">
+              <button class="seg-btn active" data-cmode="card">ArUco Card</button>
+              <button class="seg-btn" data-cmode="manual">Manual Reference</button>
+            </div>
+
+            <div id="calibPaneCard" class="source-pane">
+              <p class="muted-text">Uses 4 <code>DICT_4X4_50</code> markers (IDs 0, 1, 2, 3) spaced 14.0 cm × 19.0 cm.
+              </p>
+              <label class="field-label" for="calibFileInput">Upload calibration card photo (leave blank to test sample
+                card)</label>
+              <input id="calibFileInput" type="file" accept="image/jpeg,image/png,image/webp" class="file-input" />
+              <button id="btnRunCalib" class="btn btn-primary btn-block mt-8">Detect ArUco Markers & Calibrate</button>
+              <a class="btn btn-secondary btn-block mt-8" href="http://localhost:8000/api/calibration/card-download"
+                download="roomalign_calibration_card.png">
+                Download Printable Card (PNG)
+              </a>
+            </div>
+
+            <div id="calibPaneManual" class="source-pane hidden">
+              <p class="muted-text">Fallback when no card is visible: enter a known object length (e.g. a 90 cm door)
+                and its pixel span.</p>
+              <label class="field-label" for="refName">Reference name</label>
+              <input id="refName" type="text" value="Standard Interior Door" class="input" />
+              <div class="grid-2-tight">
+                <div>
+                  <label class="field-label" for="refCm">Known size (cm)</label>
+                  <input id="refCm" type="number" min="1" max="2000" value="90" class="input" />
+                </div>
+                <div>
+                  <label class="field-label" for="refPx">Pixel length (px)</label>
+                  <input id="refPx" type="number" min="1" max="20000" value="225" class="input" />
+                </div>
+              </div>
+              <button id="btnApplyManualScale" class="btn btn-primary btn-block mt-8">Apply Manual Scale</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Calibration Status</h2>
+            <div id="calibStatusBox" class="status-box">Not calibrated yet. Run ArUco calibration or apply a manual
+              reference.</div>
+            <div class="preview-box mt-12">
+              <img id="calibPreviewImg" alt="Calibration card preview" class="preview-img hidden" />
+              <div id="calibPreviewEmpty" class="preview-empty">Calibration card preview will appear here.</div>
+            </div>
+            <div id="calibMetaList" class="details-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 4: OPTIMIZE -->
+      <section class="step-panel" id="step-4">
+        <div class="card">
+          <div class="opt-summary-bar">
+            <div id="optSummaryText" class="muted-text"></div>
+            <button id="btnGenerateLayouts" class="btn btn-primary btn-lg">GENERATE LAYOUTS</button>
+          </div>
+          <div id="optStaleWarning" class="inline-msg msg-warn hidden mt-8">
+            Inputs or clearance sliders changed since your last run. Click <strong>GENERATE LAYOUTS</strong> to refresh.
+          </div>
+        </div>
+
+        <div id="layoutCardsGrid" class="layout-cards mt-12"></div>
+
+        <div id="optXaiContainer" class="grid-2 mt-12 hidden">
+          <div class="card card-accent-ok">
+            <h3 class="card-subtitle text-ok" id="xaiChosenTitle">Why Selected</h3>
+            <ul id="xaiChosenList" class="reason-list"></ul>
+          </div>
+          <div class="card card-accent-err">
+            <h3 class="card-subtitle text-err">Rejected Candidates</h3>
+            <ul id="xaiRejectedList" class="reason-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 5: RESULTS -->
+      <section class="step-panel" id="step-5">
+        <div id="resultsEmpty" class="card muted-text">
+          No layouts generated yet. Go to <strong>Step 4 — Optimize Layout</strong> and click <strong>GENERATE
+            LAYOUTS</strong>.
+        </div>
+
+        <div id="resultsContent" class="hidden">
+          <div class="card">
+            <div class="results-toolbar">
+              <div>
+                <label class="field-label" for="resultsLayoutSelect">Active layout</label>
+                <select id="resultsLayoutSelect" class="input"></select>
+              </div>
+              <div>
+                <label class="field-label">Visualization mode</label>
+                <div class="segmented" id="vizModeToggle">
+                  <button class="seg-btn active" data-viz="2d">2D Floor Plan</button>
+                  <button class="seg-btn" data-viz="3d">3D Room View</button>
+                  <button class="seg-btn" data-viz="overlay">Photo Overlay</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="resultsMetrics" class="metrics-grid mt-12"></div>
+            <div id="resultsFeasibility" class="inline-msg mt-12"></div>
+
+            <div class="viz-stage mt-12">
+              <div id="plotly2dContainer" class="viz-pane"></div>
+              <div id="three3dContainer" class="viz-pane hidden">
+                <div class="three-toolbar">
+                  <span class="muted-text">Drag to rotate · Scroll to zoom · Right-drag to pan</span>
+                  <button id="btnReset3DCamera" class="btn btn-secondary btn-sm">Reset Camera</button>
+                </div>
+                <div id="threeCanvasHost" class="three-host"></div>
+              </div>
+              <div id="overlayContainer" class="viz-pane hidden">
+                <img id="overlayResultImg" alt="Perspective room overlay" class="preview-img" />
+              </div>
+            </div>
+          </div>
+
+          <div class="card mt-12">
+            <h3 class="card-subtitle">Furniture Positions</h3>
+            <div class="table-wrap">
+              <table class="data-table" id="positionsTable"></table>
+            </div>
+          </div>
+
+          <div class="card mt-12">
+            <h3 class="card-subtitle">Compare All 3 Layouts</h3>
+            <div class="table-wrap">
+              <table class="data-table" id="comparisonTable"></table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 6: WHAT-IF -->
+      <section class="step-panel" id="step-6">
+        <div class="grid-2">
+          <div class="card">
+            <h2 class="card-title">What-If Scenario</h2>
+            <p class="muted-text">Test changes without modifying your main furniture list.</p>
+
+            <label class="field-label">Temporarily remove items</label>
+            <div id="wiRemoveList" class="checklist"></div>
+
+            <label class="field-label mt-12" for="wiAddPreset">Temporarily add a preset item</label>
+            <select id="wiAddPreset" class="input"></select>
+
+            <label class="field-label mt-12" for="wiWalkSlider">Required minimum walkway: <strong
+                id="wiWalkVal">85</strong> cm</label>
+            <input id="wiWalkSlider" type="range" min="50" max="120" value="85" class="slider" />
+
+            <button id="btnRunWhatIf" class="btn btn-primary btn-block mt-12">RECALCULATE WHAT-IF</button>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Updated What-If Result</h2>
+            <div id="wiEmpty" class="muted-text">Configure your changes on the left and click <strong>RECALCULATE
+                WHAT-IF</strong>.</div>
+            <div id="wiResult" class="hidden">
+              <div id="wiSummary" class="inline-msg msg-info"></div>
+              <div id="wiDelta" class="inline-msg mt-8 hidden"></div>
+              <div id="wiMetrics" class="metrics-grid mt-8"></div>
+              <div id="wiPlotly2d" class="viz-pane mt-12"></div>
+              <div class="mt-12">
+                <h4 class="card-subtitle">Why This Arrangement</h4>
+                <ul id="wiReasonsList" class="reason-list"></ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Footer Step Navigation -->
+      <footer class="step-footer">
+        <button id="btnPrevStep" class="btn btn-secondary">← Previous</button>
+        <button id="btnNextStep" class="btn btn-primary">Next Step →</button>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div id="loadingOverlay" class="loading-overlay hidden">
+    <div class="spinner"></div>
+    <div id="loadingText">Processing...</div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+
+</html>
